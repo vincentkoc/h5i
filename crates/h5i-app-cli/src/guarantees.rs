@@ -31,6 +31,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use h5i_app_report::guarantees::{
@@ -399,34 +400,40 @@ fn pattern_variants(p: &syn::Pat, out: &mut Vec<String>) -> bool {
 /// runs a decoded command (`decode_command` then `respond`), read off
 /// h5i-app-http's source.
 fn rpc_handler() -> (bool, bool) {
-    let Ok(file) = syn::parse_file(HTTP_SOURCE) else { return (false, false) };
-    file.items
-        .iter()
-        .find_map(|i| match i {
-            syn::Item::Fn(f) if f.sig.ident == "rpc" => {
-                let text = quote::quote!(#f).to_string();
-                Some((takes_actor(&f.sig), text.contains("decode_command") && text.contains("respond")))
-            }
-            _ => None,
-        })
-        .unwrap_or((false, false))
+    static SUMMARY: OnceLock<(bool, bool)> = OnceLock::new();
+    *SUMMARY.get_or_init(|| {
+        let Ok(file) = syn::parse_file(HTTP_SOURCE) else { return (false, false) };
+        file.items
+            .iter()
+            .find_map(|i| match i {
+                syn::Item::Fn(f) if f.sig.ident == "rpc" => {
+                    let text = quote::quote!(#f).to_string();
+                    Some((takes_actor(&f.sig), text.contains("decode_command") && text.contains("respond")))
+                }
+                _ => None,
+            })
+            .unwrap_or((false, false))
+    })
 }
 
 /// Whether the h1 kernel routes authenticate the caller, and whether they
 /// run the decoded command on the engine, read off `respond` in
 /// h5i-app-server's source.
 fn h1_handler() -> (bool, bool) {
-    let Ok(file) = syn::parse_file(H1_SOURCE) else { return (false, false) };
-    file.items
-        .iter()
-        .find_map(|i| match i {
-            syn::Item::Fn(f) if f.sig.ident == "respond" => {
-                let text = quote::quote!(#f).to_string();
-                Some((text.contains(". authenticate (req)"), text.contains("decode (req)") && calls_engine(&f.block)))
-            }
-            _ => None,
-        })
-        .unwrap_or((false, false))
+    static SUMMARY: OnceLock<(bool, bool)> = OnceLock::new();
+    *SUMMARY.get_or_init(|| {
+        let Ok(file) = syn::parse_file(H1_SOURCE) else { return (false, false) };
+        file.items
+            .iter()
+            .find_map(|i| match i {
+                syn::Item::Fn(f) if f.sig.ident == "respond" => {
+                    let text = quote::quote!(#f).to_string();
+                    Some((text.contains(". authenticate (req)"), text.contains("decode (req)") && calls_engine(&f.block)))
+                }
+                _ => None,
+            })
+            .unwrap_or((false, false))
+    })
 }
 
 /// An engine a server runs kernel commands on.
